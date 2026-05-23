@@ -1,0 +1,19 @@
+{
+  "name": "Breath Field",
+  "short_name": "Breath Field",
+  "description": "用前置摄像头凝视方向、触控和呼吸感应驱动的全屏冥想体验。",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#050713",
+  "theme_color": "#050713",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

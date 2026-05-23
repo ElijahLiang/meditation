@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#050713" />
+    <meta
+      name="description"
+      content="一个由前置摄像头凝视方向、触控和呼吸感应驱动的全屏冥想 WebGL 体验。"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Breath Field" />
+    <title>Breath Field</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icon.svg" />
+  </head>
+  <body>
+    <canvas id="breath-canvas" aria-label="呼吸驱动的全屏冥想画面"></canvas>
+    <video id="gaze-video" muted playsinline aria-hidden="true"></video>
+
+    <main class="app-shell" aria-label="眼动冥想界面">
+      <section class="intro-card" data-panel="intro">
+        <p class="kicker">GAZE BREATH</p>
+        <h1>用目光让画面安静下来</h1>
+        <p>
+          前置摄像头只在本机估算凝视方向，不上传画面。看向屏幕不同位置时，光会缓慢偏移；闭眼或离开时，画面会回到安静中心。
+        </p>
+        <div class="actions">
+          <button id="start-gaze" type="button">开始眼动冥想</button>
+          <button id="fallback-mode" class="ghost" type="button">不用摄像头体验</button>
+        </div>
+      </section>
+
+      <section class="session-card" data-panel="session" hidden>
+        <p class="kicker">SLOW BREATH</p>
+        <h1>让呼吸和目光慢下来</h1>
+        <p id="session-status">正在准备前置摄像头...</p>
+        <button id="mic-toggle" class="ghost" type="button">开启呼吸感应</button>
+      </section>
+
+      <div class="calibration" data-panel="calibration" hidden>
+        <span></span>
+        <p id="calibration-status">请自然看向屏幕中心</p>
+      </div>
+    </main>
+
+    <div class="breath-meter" aria-hidden="true">
+      <span></span>
+    </div>
+
+    <div class="gaze-dot" aria-hidden="true"></div>
+
+    <script type="module" src="/main.js"></script>
+  </body>
+</html>
