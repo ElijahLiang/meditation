@@ -51,6 +51,10 @@ body {
   pointer-events: none;
 }
 
+#session-music {
+  display: none;
+}
+
 .app-shell {
   position: fixed;
   inset: 0;
@@ -59,7 +63,9 @@ body {
 }
 
 .intro-card,
-.session-card {
+.session-card,
+.pause-card,
+.summary-card {
   position: fixed;
   left: clamp(20px, 5vw, 72px);
   bottom: clamp(24px, 7vh, 88px);
@@ -71,9 +77,47 @@ body {
   pointer-events: auto;
 }
 
+.pause-card,
+.summary-card {
+  max-width: 560px;
+}
+
 .session-card.is-quiet {
   opacity: 0.40;
   transform: translateY(6px);
+}
+
+.session-meta {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  max-width: 520px;
+}
+
+.session-meta .kicker {
+  margin-bottom: 0;
+}
+
+.music-toggle {
+  border-color: rgba(157, 219, 224, 0.16);
+  padding: 6px 10px;
+  background: rgba(8, 12, 24, 0.22);
+  color: rgba(188, 231, 232, 0.68);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+.music-toggle[aria-pressed="false"] {
+  border-color: rgba(246, 241, 232, 0.10);
+  color: rgba(246, 241, 232, 0.42);
+}
+
+.session-timer {
+  margin: 0 0 0 auto !important;
+  color: rgba(246, 241, 232, 0.58) !important;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px !important;
+  letter-spacing: 0.12em;
 }
 
 .kicker {
@@ -94,7 +138,9 @@ h1 {
 }
 
 .intro-card p:not(.kicker),
-.session-card p:not(.kicker) {
+.session-card p:not(.kicker),
+.pause-card p:not(.kicker),
+.summary-card p:not(.kicker) {
   max-width: 28em;
   margin: 18px 0 0;
   color: rgba(246, 241, 232, 0.66);
@@ -102,11 +148,39 @@ h1 {
   line-height: 1.65;
 }
 
+.summary-card strong {
+  color: rgba(246, 241, 232, 0.94);
+  font-weight: 600;
+}
+
+.breath-cue {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  margin-top: 12px !important;
+  border: 1px solid rgba(157, 219, 224, 0.18);
+  border-radius: 999px;
+  padding: 7px 12px;
+  background: rgba(8, 12, 24, 0.22);
+  color: rgba(188, 231, 232, 0.78) !important;
+  font-size: 12px !important;
+  letter-spacing: 0.04em;
+  backdrop-filter: blur(18px);
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
   margin-top: 24px;
+}
+
+.session-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 18px;
 }
 
 button {
@@ -126,9 +200,28 @@ button {
     transform 180ms ease;
 }
 
+button:focus-visible {
+  outline: 2px solid rgba(157, 219, 224, 0.86);
+  outline-offset: 3px;
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+  transform: none;
+}
+
 button.ghost {
   color: rgba(246, 241, 232, 0.72);
   background: rgba(8, 12, 24, 0.18);
+}
+
+button.text-button {
+  border-color: transparent;
+  padding-inline: 10px;
+  background: transparent;
+  color: rgba(246, 241, 232, 0.52);
+  backdrop-filter: none;
 }
 
 button:hover {
@@ -149,7 +242,32 @@ button:hover {
   text-align: center;
 }
 
-.calibration span {
+.calibration-ring {
+  --calibration-progress: 0;
+  position: relative;
+  display: grid;
+  width: 72px;
+  height: 72px;
+  place-items: center;
+  border-radius: 999px;
+  background: conic-gradient(
+    rgba(157, 219, 224, 0.92) calc(var(--calibration-progress) * 1turn),
+    rgba(246, 241, 232, 0.12) 0
+  );
+  box-shadow: 0 0 48px rgba(133, 207, 208, 0.22);
+}
+
+.calibration-ring::before {
+  position: absolute;
+  width: 66px;
+  height: 66px;
+  border-radius: inherit;
+  background: rgba(5, 7, 19, 0.84);
+  content: "";
+}
+
+.calibration-ring span {
+  position: relative;
   width: 18px;
   height: 18px;
   border: 1px solid rgba(246, 241, 232, 0.75);
@@ -163,6 +281,10 @@ button:hover {
   margin: 0;
   font-size: 14px;
   letter-spacing: 0.12em;
+}
+
+.calibration button {
+  pointer-events: auto;
 }
 
 .breath-meter {
@@ -207,9 +329,70 @@ button:hover {
   pointer-events: none;
 }
 
+.interaction-hint {
+  position: fixed;
+  left: 50%;
+  bottom: clamp(28px, 6vh, 68px);
+  z-index: 3;
+  border: 1px solid rgba(246, 241, 232, 0.14);
+  border-radius: 999px;
+  padding: 8px 12px;
+  background: rgba(5, 7, 19, 0.48);
+  color: rgba(246, 241, 232, 0.64);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  opacity: 0;
+  transform: translate(-50%, 10px);
+  transition:
+    opacity 240ms ease,
+    transform 240ms ease;
+  backdrop-filter: blur(18px);
+  pointer-events: none;
+}
+
+body.is-session-active .interaction-hint {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+body.is-holding .interaction-hint {
+  color: rgba(205, 241, 239, 0.9);
+  content: "松开 · 呼气";
+}
+
+body.is-holding .breath-meter {
+  box-shadow: 0 0 28px rgba(133, 207, 208, 0.18);
+}
+
+/* 沉浸模式：进入冥想后，移除屏幕上的时间与说明文字，只保留光场本身。
+   说明文字仅在开机页保留。控件淡入背景，悬停 / 聚焦时浮现，依旧可操作。 */
+body.is-session-active .session-card .kicker,
+body.is-session-active .session-card h1,
+body.is-session-active #session-status,
+body.is-session-active .breath-cue,
+body.is-session-active .session-timer,
+body.is-session-active .interaction-hint {
+  display: none !important;
+}
+
+body.is-session-active .session-meta,
+body.is-session-active .session-controls {
+  opacity: 0.18;
+  transition: opacity 700ms ease;
+}
+
+body.is-session-active .session-card:hover .session-meta,
+body.is-session-active .session-card:focus-within .session-meta,
+body.is-session-active .session-card:hover .session-controls,
+body.is-session-active .session-card:focus-within .session-controls {
+  opacity: 1;
+}
+
 @media (max-width: 720px) {
   .intro-card,
-  .session-card {
+  .session-card,
+  .pause-card,
+  .summary-card {
     bottom: 24px;
   }
 
@@ -217,14 +400,52 @@ button:hover {
     font-size: clamp(44px, 15vw, 78px);
   }
 
+  .session-card h1 {
+    font-size: clamp(42px, 13vw, 58px);
+  }
+
+  .session-meta {
+    gap: 10px;
+  }
+
+  .music-toggle {
+    padding: 5px 8px;
+    font-size: 10px;
+  }
+
   .actions {
     display: grid;
   }
 
+  .session-controls {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  .session-controls button {
+    padding: 10px 8px;
+    font-size: 12px;
+    letter-spacing: 0.02em;
+  }
+
   .breath-meter {
-    top: auto;
-    right: 22px;
-    bottom: 28px;
-    height: 120px;
+    top: 28px;
+    right: 18px;
+    bottom: auto;
+    height: 88px;
+  }
+
+  .interaction-hint {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
   }
 }

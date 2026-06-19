@@ -12,13 +12,16 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Breath Field" />
     <title>Breath Field</title>
-    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/style.css?v=5" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icon.svg" />
   </head>
   <body>
     <canvas id="breath-canvas" aria-label="呼吸驱动的全屏冥想画面"></canvas>
     <video id="gaze-video" muted playsinline aria-hidden="true"></video>
+    <audio id="session-music" preload="auto" loop>
+      <source src="/assets/violet-drift-loop.mp3" type="audio/mpeg" />
+    </audio>
 
     <main class="app-shell" aria-label="眼动冥想界面">
       <section class="intro-card" data-panel="intro">
@@ -34,16 +37,57 @@
       </section>
 
       <section class="session-card" data-panel="session" hidden>
-        <p class="kicker">SLOW BREATH</p>
+        <div class="session-meta">
+          <p class="kicker">SLOW BREATH</p>
+          <button
+            id="music-toggle"
+            class="music-toggle"
+            type="button"
+            aria-pressed="true"
+            aria-label="关闭背景音乐"
+          >
+            音乐 · 开
+          </button>
+          <p id="session-timer" class="session-timer" aria-label="冥想时长">00:00</p>
+        </div>
         <h1>让呼吸和目光慢下来</h1>
-        <p id="session-status">正在准备前置摄像头...</p>
-        <button id="mic-toggle" class="ghost" type="button">开启呼吸感应</button>
+        <p id="session-status" aria-live="polite">正在准备前置摄像头...</p>
+        <p id="breath-cue" class="breath-cue">轻触并按住画面，跟随光场缓慢吸气</p>
+        <div class="session-controls" aria-label="冥想控制">
+          <button id="mic-toggle" class="ghost" type="button">开启呼吸感应</button>
+          <button id="mode-toggle" class="ghost" type="button">切换到触控</button>
+          <button id="pause-session" class="ghost" type="button">暂停</button>
+          <button id="end-session" class="text-button" type="button">结束</button>
+        </div>
       </section>
 
       <div class="calibration" data-panel="calibration" hidden>
-        <span></span>
+        <div class="calibration-ring" aria-hidden="true">
+          <span></span>
+        </div>
         <p id="calibration-status">请自然看向屏幕中心</p>
+        <button id="cancel-calibration" class="text-button" type="button">改用触控模式</button>
       </div>
+
+      <section class="pause-card" data-panel="pause" hidden>
+        <p class="kicker">TAKE A MOMENT</p>
+        <h1>已经暂停</h1>
+        <p>光场会在这里等你。准备好后，继续从刚才的节奏开始。</p>
+        <div class="actions">
+          <button id="resume-session" type="button">继续冥想</button>
+          <button id="pause-end-session" class="ghost" type="button">结束本次</button>
+        </div>
+      </section>
+
+      <section class="summary-card" data-panel="summary" hidden>
+        <p class="kicker">SESSION COMPLETE</p>
+        <h1>把安静留一会儿</h1>
+        <p>你刚刚停留了 <strong id="summary-duration">0 分钟</strong>。起身前，再做一次自然呼吸。</p>
+        <div class="actions">
+          <button id="restart-session" type="button">再来一次</button>
+          <button id="return-home" class="ghost" type="button">返回开始</button>
+        </div>
+      </section>
     </main>
 
     <div class="breath-meter" aria-hidden="true">
@@ -51,7 +95,8 @@
     </div>
 
     <div class="gaze-dot" aria-hidden="true"></div>
+    <div id="interaction-hint" class="interaction-hint" aria-hidden="true">按住 · 吸气</div>
 
-    <script type="module" src="/main.js"></script>
+    <script type="module" src="/main.js?v=6"></script>
   </body>
 </html>

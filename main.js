@@ -1,4 +1,8 @@
 const canvas = document.querySelector("#breath-canvas");
+const isRecordingMode = new URLSearchParams(window.location.search).has("record");
+const rayMarchSteps = isRecordingMode ? 68 : 84;
+const rayMarchGain = (99 / rayMarchSteps).toFixed(4);
+const gazeInferenceInterval = isRecordingMode ? 140 : 80;
 const gl = canvas.getContext("webgl", {
   antialias: false,
   alpha: false,
@@ -29,6 +33,7 @@ uniform float uBreath;
 
 #define PI 3.14159265359
 #define TAU 6.28318530718
+#define STEP_GAIN ${rayMarchGain}
 
 mat2 rot(float a) {
     float c = cos(a);
@@ -129,7 +134,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
     vec3 ringCol = vec3(0.0);
 
-    for (int i = 0; i < 99; i++) {
+    for (int i = 0; i < ${rayMarchSteps}; i++) {
         vec3 pos = cPos + ray * t;
 
         float dist = map(pos);
@@ -162,6 +167,10 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
         t += dist * 0.5;
     }
+
+    acc *= STEP_GAIN;
+    acc2 *= STEP_GAIN;
+    ringCol *= STEP_GAIN;
 
     vec3 baseCol = vec3(
         acc * 0.010 + acc2 * 0.020,
@@ -278,6 +287,9 @@ const state = {
   calibrationCenter: [0.5, 0.5],
   calibrationSamples: 0,
   calibrationStartedAt: 0,
+  sessionStartedAt: 0,
+  elapsedBeforePause: 0,
+  pausedFromMode: "fallback",
 };
 
 let faceLandmarker;
@@ -288,20 +300,43 @@ let micContext;
 let micAnalyser;
 let micData;
 let micEnabled = false;
+let micStream;
+let gazeRequestToken = 0;
+let musicEnabled = true;
+let musicFadeFrame;
 const video = document.querySelector("#gaze-video");
+const sessionMusic = document.querySelector("#session-music");
 const introPanel = document.querySelector('[data-panel="intro"]');
 const sessionPanel = document.querySelector('[data-panel="session"]');
 const calibrationPanel = document.querySelector('[data-panel="calibration"]');
+const pausePanel = document.querySelector('[data-panel="pause"]');
+const summaryPanel = document.querySelector('[data-panel="summary"]');
 const sessionStatus = document.querySelector("#session-status");
 const calibrationStatus = document.querySelector("#calibration-status");
+const calibrationRing = document.querySelector(".calibration-ring");
+const sessionTimer = document.querySelector("#session-timer");
+const breathCue = document.querySelector("#breath-cue");
+const interactionHint = document.querySelector("#interaction-hint");
+const summaryDuration = document.querySelector("#summary-duration");
 const startGazeButton = document.querySelector("#start-gaze");
 const fallbackButton = document.querySelector("#fallback-mode");
+const musicToggle = document.querySelector("#music-toggle");
 const micToggle = document.querySelector("#mic-toggle");
+const modeToggle = document.querySelector("#mode-toggle");
+const pauseSessionButton = document.querySelector("#pause-session");
+const endSessionButton = document.querySelector("#end-session");
+const resumeSessionButton = document.querySelector("#resume-session");
+const pauseEndSessionButton = document.querySelector("#pause-end-session");
+const cancelCalibrationButton = document.querySelector("#cancel-calibration");
+const restartSessionButton = document.querySelector("#restart-session");
+const returnHomeButton = document.querySelector("#return-home");
 
 setMode("idle");
 
 function resize() {
-  const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+  const viewportPixels = window.innerWidth * window.innerHeight;
+  const dprLimit = isRecordingMode ? 1 : viewportPixels > 2_000_000 ? 1.1 : 1.35;
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, dprLimit);
   const width = Math.floor(window.innerWidth * pixelRatio);
   const height = Math.floor(window.innerHeight * pixelRatio);
 
@@ -315,6 +350,9 @@ function resize() {
 const MEDIAPIPE_VERSION = "0.10.21";
 const MEDIAPIPE_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}`;
 const CAMERA_TIMEOUT_MS = 15000;
+const MUSIC_VOLUME = 0.34;
+
+sessionMusic.volume = 0;
 
 function withTimeout(promise, ms) {
   return Promise.race([
@@ -330,6 +368,9 @@ function setMode(mode, message = "") {
   setPanelVisible(introPanel, mode === "idle");
   setPanelVisible(sessionPanel, mode === "session" || mode === "fallback");
   setPanelVisible(calibrationPanel, mode === "permission" || mode === "calibrating");
+  setPanelVisible(pausePanel, mode === "paused");
+  setPanelVisible(summaryPanel, mode === "summary");
+  document.body.classList.toggle("is-session-active", mode === "session" || mode === "fallback");
 
   if (message) {
     if (mode === "session" || mode === "fallback") {
@@ -339,6 +380,8 @@ function setMode(mode, message = "") {
       calibrationStatus.textContent = message;
     }
   }
+
+  modeToggle.hidden = mode !== "session";
 }
 
 function setPanelVisible(panel, isVisible) {
@@ -348,8 +391,17 @@ function setPanelVisible(panel, isVisible) {
 }
 
 function setHolding(isHolding) {
+  if (state.mode !== "session" && state.mode !== "fallback") {
+    isHolding = false;
+  }
+
   state.holding = isHolding;
   sessionPanel.classList.toggle("is-quiet", isHolding);
+  document.body.classList.toggle("is-holding", isHolding);
+  breathCue.textContent = isHolding
+    ? "保持轻柔，不必吸得更深；准备好时松开"
+    : "轻触并按住画面，跟随光场缓慢吸气";
+  interactionHint.textContent = isHolding ? "松开 · 呼气" : "按住 · 吸气";
 }
 
 function updatePointer(event) {
@@ -374,8 +426,14 @@ window.addEventListener("pointerup", () => setHolding(false));
 window.addEventListener("pointercancel", () => setHolding(false));
 window.addEventListener("keydown", (event) => {
   if (event.code === "Space") {
+    if (event.target.closest?.("button, input, textarea, select")) {
+      return;
+    }
     event.preventDefault();
     setHolding(true);
+  }
+  if (event.code === "Escape" && (state.mode === "session" || state.mode === "fallback")) {
+    pauseSession();
   }
 });
 window.addEventListener("keyup", (event) => {
@@ -408,8 +466,10 @@ async function loadFaceLandmarker() {
 
 async function startGazeSession() {
   let stream;
+  const requestToken = ++gazeRequestToken;
 
   try {
+    setButtonLoading(startGazeButton, true, "正在开启...");
     setMode("permission", "正在请求前置摄像头权限...");
 
     [stream, faceLandmarker] = await Promise.all([
@@ -427,6 +487,11 @@ async function startGazeSession() {
       loadFaceLandmarker(),
     ]);
 
+    if (requestToken !== gazeRequestToken) {
+      stream?.getTracks().forEach((track) => track.stop());
+      return;
+    }
+
     gazeStream = stream;
     video.srcObject = stream;
     await video.play();
@@ -434,18 +499,187 @@ async function startGazeSession() {
     state.calibrationCenter = [0.5, 0.5];
     state.calibrationSamples = 0;
     state.calibrationStartedAt = performance.now();
+    calibrationRing.style.setProperty("--calibration-progress", "0");
     setMode("calibrating", "请自然看向屏幕中心");
   } catch {
     stream?.getTracks().forEach((track) => track.stop());
-    startFallbackMode("摄像头或模型不可用，已切换为触控体验。");
+    if (requestToken === gazeRequestToken) {
+      startFallbackMode("摄像头或模型不可用，已切换为触控体验。");
+    }
+  } finally {
+    setButtonLoading(startGazeButton, false);
   }
 }
 
 function startFallbackMode(message = "触控模式已开启。轻按屏幕或拖动目光点来影响画面。") {
+  gazeRequestToken += 1;
   gazeStream?.getTracks().forEach((track) => track.stop());
   gazeStream = undefined;
   state.targetGazePresence = 0.45;
+  beginSession();
   setMode("fallback", message);
+}
+
+function setButtonLoading(button, isLoading, loadingLabel = "") {
+  if (!button.dataset.label) {
+    button.dataset.label = button.textContent;
+  }
+  button.disabled = isLoading;
+  button.textContent = isLoading ? loadingLabel : button.dataset.label;
+  button.setAttribute("aria-busy", String(isLoading));
+}
+
+function updateMusicButton() {
+  musicToggle.textContent = musicEnabled ? "音乐 · 开" : "音乐 · 关";
+  musicToggle.setAttribute("aria-pressed", String(musicEnabled));
+  musicToggle.setAttribute("aria-label", musicEnabled ? "关闭背景音乐" : "开启背景音乐");
+}
+
+function fadeMusic(targetVolume, duration = 900, pauseAfter = false) {
+  cancelAnimationFrame(musicFadeFrame);
+  const initialVolume = sessionMusic.volume;
+  const startedAt = performance.now();
+
+  function step(now) {
+    const progress = clamp((now - startedAt) / duration, 0, 1);
+    const eased = 1 - Math.pow(1 - progress, 3);
+    sessionMusic.volume = initialVolume + (targetVolume - initialVolume) * eased;
+
+    if (progress < 1) {
+      musicFadeFrame = requestAnimationFrame(step);
+      return;
+    }
+
+    if (pauseAfter && targetVolume === 0) {
+      sessionMusic.pause();
+    }
+  }
+
+  musicFadeFrame = requestAnimationFrame(step);
+}
+
+async function startMusic() {
+  if (!musicEnabled) {
+    return;
+  }
+
+  try {
+    await sessionMusic.play();
+    fadeMusic(MUSIC_VOLUME, 1400);
+  } catch {
+    musicEnabled = false;
+    updateMusicButton();
+  }
+}
+
+function pauseMusic() {
+  fadeMusic(0, 500, true);
+}
+
+function stopMusic() {
+  cancelAnimationFrame(musicFadeFrame);
+  sessionMusic.pause();
+  sessionMusic.currentTime = 0;
+  sessionMusic.volume = 0;
+}
+
+function toggleMusic() {
+  musicEnabled = !musicEnabled;
+  updateMusicButton();
+
+  if (!musicEnabled) {
+    pauseMusic();
+    return;
+  }
+
+  if (state.mode === "session" || state.mode === "fallback") {
+    startMusic();
+  }
+}
+
+function beginSession() {
+  if (!state.sessionStartedAt) {
+    state.sessionStartedAt = performance.now();
+    state.elapsedBeforePause = 0;
+  }
+}
+
+function getElapsedMs(now = performance.now()) {
+  if (!state.sessionStartedAt) {
+    return state.elapsedBeforePause;
+  }
+  return state.elapsedBeforePause + now - state.sessionStartedAt;
+}
+
+function formatTimer(ms) {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+function pauseSession() {
+  if (state.mode !== "session" && state.mode !== "fallback") {
+    return;
+  }
+
+  state.pausedFromMode = state.mode;
+  state.elapsedBeforePause = getElapsedMs();
+  state.sessionStartedAt = 0;
+  setHolding(false);
+  pauseMusic();
+  setMode("paused");
+}
+
+function resumeSession() {
+  state.sessionStartedAt = performance.now();
+  startMusic();
+  setMode(
+    state.pausedFromMode,
+    state.pausedFromMode === "session"
+      ? "眼动已恢复。让视线自然移动。"
+      : "触控已恢复。按住吸气，松开呼气。"
+  );
+}
+
+async function stopMic() {
+  micStream?.getTracks().forEach((track) => track.stop());
+  micStream = undefined;
+  await micContext?.close();
+  micContext = undefined;
+  micAnalyser = undefined;
+  micEnabled = false;
+  micToggle.textContent = "开启呼吸感应";
+  state.micLevel = 0;
+}
+
+async function endSession() {
+  const elapsed = getElapsedMs();
+  state.elapsedBeforePause = elapsed;
+  state.sessionStartedAt = 0;
+  setHolding(false);
+  pauseMusic();
+  gazeStream?.getTracks().forEach((track) => track.stop());
+  gazeStream = undefined;
+  video.srcObject = null;
+  await stopMic();
+  state.targetGaze = [0.5, 0.5];
+  state.targetGazePresence = 0;
+  const totalSeconds = Math.max(1, Math.round(elapsed / 1000));
+  summaryDuration.textContent =
+    totalSeconds < 60 ? `${totalSeconds} 秒` : `${Math.max(1, Math.round(totalSeconds / 60))} 分钟`;
+  setMode("summary");
+}
+
+function resetSession() {
+  state.sessionStartedAt = 0;
+  state.elapsedBeforePause = 0;
+  state.targetGaze = [0.5, 0.5];
+  state.targetGazePresence = 0;
+  sessionTimer.textContent = "00:00";
+  stopMusic();
+  setHolding(false);
+  setMode("idle");
 }
 
 function estimateRawGaze(landmarks) {
@@ -478,7 +712,7 @@ function updateCameraGaze(now) {
     return;
   }
 
-  if (now - lastGazeInference < 80 || video.currentTime === lastVideoTime) {
+  if (now - lastGazeInference < gazeInferenceInterval || video.currentTime === lastVideoTime) {
     return;
   }
 
@@ -508,8 +742,17 @@ function updateCameraGaze(now) {
     state.calibrationCenter[1] += (rawGaze[1] - state.calibrationCenter[1]) * t;
     state.targetGaze = [0.5, 0.5];
     state.targetGazePresence = 0.7;
+    const calibrationProgress = clamp((now - state.calibrationStartedAt) / 3000, 0, 1);
+    calibrationRing.style.setProperty("--calibration-progress", calibrationProgress.toFixed(3));
+    calibrationStatus.textContent =
+      calibrationProgress < 0.34
+        ? "请自然看向屏幕中心"
+        : calibrationProgress < 0.78
+          ? "很好，保持放松"
+          : "即将完成";
 
     if (now - state.calibrationStartedAt > 3000) {
+      beginSession();
       setMode("session", "眼动已开启。慢慢看向画面的不同区域。");
     }
     return;
@@ -537,20 +780,58 @@ function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
 
-startGazeButton.addEventListener("click", startGazeSession);
-fallbackButton.addEventListener("click", () => startFallbackMode());
+startGazeButton.addEventListener("click", () => {
+  startMusic();
+  startGazeSession();
+});
+fallbackButton.addEventListener("click", () => {
+  startMusic();
+  startFallbackMode();
+});
+cancelCalibrationButton.addEventListener("click", () =>
+  startFallbackMode("已切换为触控模式。按住吸气，松开呼气。")
+);
+modeToggle.addEventListener("click", () =>
+  startFallbackMode("已切换为触控模式。按住吸气，松开呼气。")
+);
+pauseSessionButton.addEventListener("click", pauseSession);
+musicToggle.addEventListener("click", toggleMusic);
+resumeSessionButton.addEventListener("click", resumeSession);
+endSessionButton.addEventListener("click", endSession);
+pauseEndSessionButton.addEventListener("click", endSession);
+restartSessionButton.addEventListener("click", () => {
+  resetSession();
+  startMusic();
+  startFallbackMode();
+});
+returnHomeButton.addEventListener("click", resetSession);
+
+function failMic(buttonLabel, statusMessage, error) {
+  micToggle.textContent = buttonLabel;
+  if (statusMessage) {
+    sessionStatus.textContent = statusMessage;
+  }
+  if (error) {
+    console.warn("[mic]", error);
+  }
+}
 
 async function toggleMic() {
   if (micEnabled) {
-    await micContext?.close();
-    micEnabled = false;
-    micToggle.textContent = "开启呼吸感应";
-    state.micLevel = 0;
+    await stopMic();
+    return;
+  }
+
+  // getUserMedia 只在安全上下文中可用：HTTPS 或 localhost/127.0.0.1。
+  // 通过局域网 IP 或 0.0.0.0 访问时 navigator.mediaDevices 为 undefined。
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    failMic("麦克风需 HTTPS", "麦克风只能在 HTTPS 或 localhost / 127.0.0.1 下使用");
     return;
   }
 
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
+    setButtonLoading(micToggle, true, "正在开启...");
+    micStream = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
@@ -559,18 +840,47 @@ async function toggleMic() {
     });
 
     micContext = new AudioContext();
+    // 自动播放策略下新建的 AudioContext 可能处于 suspended，需在用户手势中恢复。
+    if (micContext.state === "suspended") {
+      await micContext.resume();
+    }
     micAnalyser = micContext.createAnalyser();
     micAnalyser.fftSize = 1024;
     micData = new Uint8Array(micAnalyser.frequencyBinCount);
 
-    const source = micContext.createMediaStreamSource(stream);
+    const source = micContext.createMediaStreamSource(micStream);
     source.connect(micAnalyser);
 
     micEnabled = true;
     micToggle.textContent = "关闭呼吸感应";
+    sessionStatus.textContent = "呼吸感应已开启，缓慢深呼吸即可驱动光场";
   } catch (error) {
-    micToggle.textContent = "麦克风不可用";
-    console.warn(error);
+    // 失败时清理可能已部分创建的资源，避免下次重试时状态残留。
+    micStream?.getTracks().forEach((track) => track.stop());
+    micStream = undefined;
+    await micContext?.close().catch(() => {});
+    micContext = undefined;
+    micAnalyser = undefined;
+    micEnabled = false;
+
+    switch (error?.name) {
+      case "NotAllowedError":
+      case "SecurityError":
+        failMic("麦克风被拒绝", "麦克风权限被拒绝，请在浏览器与系统设置中允许后重试", error);
+        break;
+      case "NotFoundError":
+      case "OverconstrainedError":
+        failMic("未找到麦克风", "未检测到可用的麦克风设备", error);
+        break;
+      case "NotReadableError":
+        failMic("麦克风被占用", "麦克风被其他应用占用，请关闭后重试", error);
+        break;
+      default:
+        failMic("麦克风不可用", "麦克风开启失败，请重试", error);
+    }
+  } finally {
+    micToggle.disabled = false;
+    micToggle.setAttribute("aria-busy", "false");
   }
 }
 
@@ -600,6 +910,10 @@ function render(now) {
   const time = now * 0.00038;
   updateCameraGaze(now);
   updateFallbackGaze();
+
+  if (state.mode === "session" || state.mode === "fallback") {
+    sessionTimer.textContent = formatTimer(getElapsedMs(now));
+  }
 
   state.micLevel = state.micLevel * 0.94 + readMicLevel() * 0.06;
   state.targetBreath = Math.max(
